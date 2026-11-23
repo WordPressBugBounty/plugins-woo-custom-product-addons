@@ -24,6 +24,9 @@ class FormValidation
 
             'minValueError' => __('Field %s is required', 'woo-custom-product-addons'),
             'maxValueError' => __('Field %s is required', 'woo-custom-product-addons'),
+            // A date before the field's minimum or after its maximum (VAL-015).
+            /* translators: %s: add-on field label */
+            'dateLimitError' => __('Please choose an available date for %s', 'woo-custom-product-addons'),
 
 
 
@@ -80,6 +83,16 @@ class FormValidation
         }
 
 
+
+        /**
+         * VAL-015: a date the field's picker would not offer (before its minimum or after its maximum, counted from
+         * the store's day with one day of tolerance; DateLimits explains it). Example: "Delivery day", minimum
+         * "Tomorrow", store day 2026-11-20: 2026-11-19 is refused, 2026-11-20 and later pass.
+         */
+        if ($field->type === 'date' && !(new DateLimits($field))->allows($dField['value'])) {
+            $status = false;
+            $this->add_cart_error(sprintf($this->errorMessages['dateLimitError'], isEmpty($field->label) ? $field->elementId : $field->label));
+        }
 
         if (in_array($field->type, ['number'])) {
             if (isset($field->max) && $field->max !== '') {

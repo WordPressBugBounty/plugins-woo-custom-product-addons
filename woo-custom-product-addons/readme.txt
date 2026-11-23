@@ -5,7 +5,7 @@ Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.2
 License: GPLv2 or later
-Stable tag: 3.1.11
+Stable tag: 3.1.12
 
 
 WooCommerce Product Addons Add custom fields to your WooCommerce product page. With an easy-to-use Custom Form Builder.
@@ -212,6 +212,9 @@ Yes, the Woocommerce custom fields allow file uploads,enabling customers to uplo
 To calculate the price with the Woocommerce product addons follow these simple steps in the [video](https://youtu.be/a1Ld-PbULNk?feature=shared) ( only available in pro version. get[WooCommerce custom product addons pro](https://acowebs.com/woo-custom-product-addons/) )
 
 == Changelog ==
+= 3.1.12 =
+* Fix - On phones, a date field with a minimum or maximum date shows the plugin's calendar, so iPhones offer only the dates the field allows; a date field limited to Today, Yesterday or Tomorrow no longer stops the form from loading
+* Fix - A date before the field's minimum or after its maximum is refused when it is added to the cart, with a message naming the field
 = 3.1.11 =
 * Fix - On a page with two Add to cart forms for one product (a desktop and a mobile form, quick view), the form the customer can see and filled in is the one added to the cart
 * Fix - An optional colour field the customer did not touch is read as the colour it submits, so conditions on it match the cart
