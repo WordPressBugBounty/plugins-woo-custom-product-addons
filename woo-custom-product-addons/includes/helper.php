@@ -530,6 +530,9 @@ function confToCss($conf)
 {
     $css = '';
     foreach ($conf as $k => $v) {
+        // Keys and values as the design screen allows them; a stored value cannot leave the style element.
+        $k = designCssKey($k);
+        $v = designCssValue($v);
         if (strpos($v, '#') == 0 && strlen($v) == 9) {
             /** convert hex color with opacity to rgba */
             list($r, $g, $b, $a) = sscanf($v, "#%02x%02x%02x%02x");
@@ -686,8 +689,151 @@ function sanitizeFieldType($type)
     return preg_replace('/[^A-Za-z0-9_-]/', '', (string) $type);
 }
 
+/**
+ * The HTML a form's descriptions and tooltips may hold (the list the editor save has always used).
+ *
+ * @return array wp_kses allowed-HTML list
+ * @since 3.1.13
+ */
+function formTextAllowedHtml()
+{
+    return array(
+        'a'      => array('href' => true, 'target' => true, 'class' => true, 'style' => true),
+        'b'      => array('style' => true, 'class' => true),
+        'strong' => array('style' => true, 'class' => true),
+        'i'      => array('style' => true, 'class' => true),
+        'img'    => array('style' => true, 'class' => true, 'src' => true),
+        'span'   => array('style' => true, 'class' => true),
+        'p'      => array('style' => true, 'class' => true)
+    );
+}
+
+/**
+ * Cleans one piece of form text so it holds only the markup $allowed permits, and returns it with entities decoded.
+ *
+ * Form text is stored decoded ("Fish & Chips", not "Fish &amp;amp; Chips") because several screens print it as
+ * plain text. Decoding can turn text into markup, so the clean and decode steps repeat until the value no longer
+ * changes: text written with entities ends up exactly as the same text typed directly. A value that is already
+ * clean comes back unchanged after the first round, so what stores already hold is kept byte for byte.
+ *
+ * | Input (allowed: none)              | Stored                    |
+ * | ---------------------------------- | ------------------------- |
+ * | `Fish & Chips`                     | `Fish & Chips`            |
+ * | `Fish &amp; Chips &euro;5`         | `Fish & Chips €5`         |
+ * | `<b>Gold</b> frame`                | `Gold frame`              |
+ * | `&lt;b&gt;Gold&lt;/b&gt; frame`    | `Gold frame` (as typed)   |
+ * | `Größe 10"`                        | unchanged                 |
+ *
+ * Text without "<", "&" or a NUL byte cannot change and is returned at once (read paths call this for every
+ * field). After five rounds that still change the value, the encoded (not decoded) clean result is kept.
+ *
+ * @param mixed $value Text; anything else is returned as it is.
+ * @param array|string $allowed wp_kses allowed-HTML list or context ('post').
+ * @return mixed
+ * @since 3.1.13
+ */
+function cleanFormText($value, $allowed)
+{
+    if ( ! is_string($value) || $value === '' || strpbrk($value, "<&\0") === false) {
+        return $value;
+    }
+    for ($round = 0; $round < 5; $round++) {
+        $next = html_entity_decode(wp_kses($value, $allowed));
+        if ($next === $value) {
+            return $value;
+        }
+        $value = $next;
+    }
+
+    return wp_kses($value, $allowed);
+}
+
+/**
+ * Returns $tag when it is one of $tags (lower case), else $default. Used for the element names a form stores
+ * (header and content `subtype`), which the product page uses as tag names.
+ *
+ * @since 3.1.13
+ */
+function allowedFormTag($tag, $tags, $default)
+{
+    if (is_string($tag) && in_array(strtolower($tag), $tags, true)) {
+        return strtolower($tag);
+    }
+
+    return $default;
+}
+
+/** Element names the editor offers for header and content fields, plus the field-type names older forms carry. */
+function formFieldTags($type)
+{
+    return $type === 'header'
+        ? array('h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header')
+        : array('div', 'p', 'blockquote', 'canvas', 'output', 'span', 'content');
+}
+
+/**
+ * Cleans the text of one stored field (object) that the product page and the editor print as HTML and that every
+ * save has cleaned since 3.0.0: label, description, tooltip and option text. Used when a stored form is read for
+ * the product page, the cart and the editor, before the `wcpa_form_field` filter, so markup a merchant's filter
+ * adds is kept. Values saved through the editor are already clean and come back unchanged.
+ *
+ * @param object $field Stored field (changed in place).
+ * @since 3.1.13
+ */
+function cleanStoredFieldText($field)
+{
+    if ( ! is_object($field)) {
+        return;
+    }
+    $allowed = formTextAllowedHtml();
+    $type    = isset($field->type) ? $field->type : '';
+    if (isset($field->label)) {
+        $field->label = cleanFormText($field->label, ($type === 'content' || $type === 'header') ? 'post' : array());
+    }
+    foreach (array('description', 'tooltip') as $key) {
+        if (isset($field->{$key})) {
+            $field->{$key} = cleanFormText($field->{$key}, $allowed);
+        }
+    }
+    if (isset($field->values) && is_array($field->values)) {
+        foreach ($field->values as $option) {
+            if ( ! is_object($option)) {
+                continue;
+            }
+            if (isset($option->label)) {
+                $option->label = cleanFormText($option->label, array());
+            }
+            foreach (array('description', 'tooltip') as $key) {
+                if (isset($option->{$key})) {
+                    $option->{$key} = cleanFormText($option->{$key}, $allowed);
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Cleans form fields before they are stored (editor save).
+ *
+ * Every text the product page or the editor prints as HTML keeps only the markup allowed for it, and text written
+ * with entities is treated as the same text typed directly (cleanFormText):
+ *
+ * | Text                                  | Allowed markup                                          |
+ * | ------------------------------------- | ------------------------------------------------------- |
+ * | label (header and content: their label) | none (header, content: WordPress post HTML)           |
+ * | description, tooltip                  | $allowed_html (a, b, strong, i, img, span, p)           |
+ * | option label / description, tooltip   | none / $allowed_html                                    |
+ * | content body                          | kept as saved for a user who may post any HTML (`unfiltered_html`); otherwise WordPress post HTML |
+ * | header and content tag                | the editor's own tag names                              |
+ *
+ * Placeholders, error messages, values, names and classes are not changed here.
+ *
+ * @param array $formBuilderData Sections keyed by section key (changed in place).
+ * @param array $allowed_html wp_kses list for descriptions and tooltips.
+ */
 function sanitizeFields(&$formBuilderData, $allowed_html)
 {
+    $mayPostAnyHtml = current_user_can('unfiltered_html');
     foreach ($formBuilderData as $sectionKey => $section) {
         foreach ($section['fields'] as $rowIndex => $row) {
             foreach ($row as $colIndex => $field) {
@@ -696,23 +842,40 @@ function sanitizeFields(&$formBuilderData, $allowed_html)
                     // The type is printed into HTML (cart class) later; keep only class characters (SEC-005).
                     $_field['type'] = $field['type'] = sanitizeFieldType($field['type']);
                 }
-                if (isset($field['label']) && ($field['type'] == 'content' || $field['type'] == 'header')) {
-                    $_field['label'] = html_entity_decode(wp_kses($field['label'], 'post'));
-                } elseif (isset($field['label'])) {
-                    $_field['label'] = html_entity_decode(wp_kses($field['label'], array()));
+                $isText = isset($field['type']) && ($field['type'] == 'content' || $field['type'] == 'header');
+                if (isset($field['label'])) {
+                    $_field['label'] = cleanFormText($field['label'], $isText ? 'post' : array());
                 }
-                if (isset($field['description'])) {
-                    $_field['description'] = html_entity_decode(wp_kses($field['description'], $allowed_html));
+                foreach (array('description', 'tooltip') as $key) {
+                    if (isset($field[$key])) {
+                        $_field[$key] = cleanFormText($field[$key], $allowed_html);
+                    }
+                }
+                if ($isText && isset($field['subtype'])) {
+                    $_field['subtype'] = allowedFormTag($field['subtype'], formFieldTags($field['type']), '');
+                }
+                if ( ! $mayPostAnyHtml && isset($field['type']) && $field['type'] == 'content' && isset($field['value'])) {
+                    $_field['value'] = cleanFormText($field['value'], 'post');
                 }
 
-                if (isset($field['values'])) {
+                if (isset($field['values']) && is_array($field['values'])) {
                     foreach ($field['values'] as $k => $v) {
-                        if (isset($v['label'])) {
-                            $_field['values'][$k]['label'] = html_entity_decode(
-                                wp_kses($field['values'][$k]['label'], array())
-                            );
+                        if ( ! is_array($v)) {
+                            continue;
                         }
-
+                        if (isset($v['label'])) {
+                            $_field['values'][$k]['label'] = cleanFormText($v['label'], array());
+                        }
+                        foreach (array('description', 'tooltip') as $key) {
+                            if (isset($v[$key])) {
+                                $_field['values'][$k][$key] = cleanFormText($v[$key], $allowed_html);
+                            }
+                        }
+                        foreach (array('image', 'thumb') as $key) {
+                            if (isset($v[$key]) && is_string($v[$key]) && $v[$key] !== '') {
+                                $_field['values'][$k][$key] = esc_url_raw($v[$key]);
+                            }
+                        }
 
                         if (isset($v['value'])) {
                             $_field['values'][$k]['value'] = trim($field['values'][$k]['value']);
@@ -722,6 +885,82 @@ function sanitizeFields(&$formBuilderData, $allowed_html)
             }
         }
     }
+}
+
+/**
+ * A design key or value as it may appear in the printed CSS variables (`--wcpa<key>:<value>;`): keys keep letters,
+ * digits, "_" and "-"; values lose "<", ">", "{", "}" and ";". Ordinary values (16px, #1a2b3c, rgba(…), "Open Sans",
+ * Arial) are unchanged.
+ *
+ * @since 3.1.13
+ */
+function designCssKey($key)
+{
+    return preg_replace('/[^A-Za-z0-9_-]/', '', (string) $key);
+}
+
+function designCssValue($value)
+{
+    return is_scalar($value) ? str_replace(array('<', '>', '{', '}', ';'), '', (string) $value) : '';
+}
+
+/**
+ * Cleans the design screen's data before it is stored: every `css` map (common, styles, colors) through
+ * designCssKey/designCssValue. Other values are kept.
+ *
+ * @since 3.1.13
+ */
+function sanitizeDesigns($designs)
+{
+    if ( ! is_array($designs)) {
+        return $designs;
+    }
+    foreach ($designs as $group => $entries) {
+        if ( ! is_array($entries)) {
+            continue;
+        }
+        if (isset($entries['css']) && is_array($entries['css'])) {
+            $designs[$group]['css'] = sanitizeDesignCss($entries['css']);
+        }
+        foreach ($entries as $i => $entry) {
+            if (is_array($entry) && isset($entry['css']) && is_array($entry['css'])) {
+                $designs[$group][$i]['css'] = sanitizeDesignCss($entry['css']);
+            }
+        }
+    }
+
+    return $designs;
+}
+
+function sanitizeDesignCss($css)
+{
+    $out = array();
+    foreach ($css as $k => $v) {
+        if (is_array($v)) {
+            if (isset($v['value']) && is_scalar($v['value'])) {
+                $v['value'] = designCssValue($v['value']);
+            }
+            $out[designCssKey($k)] = $v;
+        } else {
+            $out[designCssKey($k)] = designCssValue($v);
+        }
+    }
+
+    return $out;
+}
+
+function sanitizeActiveDesign($active)
+{
+    if ( ! is_array($active)) {
+        return $active;
+    }
+    foreach (array('style', 'color', 'key') as $k) {
+        if (isset($active[$k]) && is_string($active[$k])) {
+            $active[$k] = designCssKey($active[$k]);
+        }
+    }
+
+    return $active;
 }
 
 

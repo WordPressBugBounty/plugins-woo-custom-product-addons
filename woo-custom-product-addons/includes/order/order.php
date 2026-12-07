@@ -17,6 +17,9 @@ class Order
 
     public function __construct()
     {
+        // Every WCPA write to order item meta goes through OrderMetaStorage (encoded for the store's column,
+        // decoded on read, a refused write reported). ORD-014, ticket 37320.
+        OrderMetaStorage::init();
         add_action(
             'woocommerce_checkout_create_order_line_item',
             array($this, 'checkout_create_order_line_item'),
@@ -101,6 +104,14 @@ class Order
                 }
             }
         }
+        // A WCPA row stored with entities on a utf8/utf8mb3 column (ORD-014): `key` and `value` are the raw row,
+        // which the Store API order response and REST readers pass on, so give them as the shopper typed them.
+        foreach ($formatted_meta as $meta_id => $v) {
+            if (is_object($v) && (strpos((string)$v->value, '&#x') !== false || strpos((string)$v->key, '&#x') !== false)
+                && $this->wcpa_meta_by_meta_id($item, $meta_id)) {
+                $formatted_meta[$meta_id] = OrderMetaStorage::decode($v);
+            }
+        }
 
         return $formatted_meta;
     }
@@ -174,11 +185,12 @@ class Order
                 foreach ($row as $colIndex => $field) {
                     $plain = $this->order_meta_plain($field, $form_rules, $save_price, $quantity);
                     if (isset($field['meta_id']) && is_numeric($field['meta_id'])) {
-                        $item->update_meta_data(false, $plain, $field['meta_id']);
+                        OrderMetaStorage::update($item, false, $plain, $field['meta_id']);
                         //* setting key false as it doesnt changed */
 
                     } else {
-                        $item->add_meta_data(
+                        OrderMetaStorage::add(
+                            $item,
                             'WCPA_id_' . $colIndex . '_' . $rowIndex . '_' . $sectionKey,
                             // why sectionKey at end? section can be contain '_', so splitting will result wrong
                             $plain
@@ -190,6 +202,7 @@ class Order
         }
 
         $item->save_meta_data();
+        OrderMetaStorage::report_unsaved($item, 'add-on item meta rows');
         $meta_data = $item->get_meta_data();
         foreach ($meta_data as $meta) {
             $data = (object)$meta->get_data();
@@ -199,9 +212,9 @@ class Order
                     $metaDataItem['type'] == 'hidden'
                 || !Config::get_config('show_meta_in_order')
                 ) {
-                    $item->update_meta_data('_' . $metaDataItem['label'], $data->value, $data->id);
+                    OrderMetaStorage::update($item, '_' . $metaDataItem['label'], $data->value, $data->id);
                 } else {
-                    $item->update_meta_data($metaDataItem['label'], $data->value, $data->id);
+                    OrderMetaStorage::update($item, $metaDataItem['label'], $data->value, $data->id);
                 }
 
 
@@ -210,8 +223,9 @@ class Order
         }
 
         $wcpa_meta_data = apply_filters('wcpa_order_meta_data', $wcpa_meta_data, $item);
-        $item->update_meta_data(WCPA_ORDER_META_KEY, $wcpa_meta_data);
+        OrderMetaStorage::update($item, WCPA_ORDER_META_KEY, $wcpa_meta_data);
         $item->save_meta_data();
+        OrderMetaStorage::report_unsaved($item, 'add-on snapshot');
     }
 
     public function order_meta_plain($v, $form_rules, $show_price = true, $quantity = 1, $product = false)
@@ -320,7 +334,7 @@ class Order
         }
 
 
-        $item->add_meta_data(WCPA_ORDER_META_KEY, $values[WCPA_CART_ITEM_KEY]);
+        OrderMetaStorage::add($item, WCPA_ORDER_META_KEY, $values[WCPA_CART_ITEM_KEY]);
 
     }
 
@@ -331,7 +345,7 @@ class Order
         }
 
 
-        $item->add_meta_data(WCPA_ORDER_META_KEY, $values[WCPA_CART_ITEM_KEY]);
+        OrderMetaStorage::add($item, WCPA_ORDER_META_KEY, $values[WCPA_CART_ITEM_KEY]);
         $item->save();
     }
 
@@ -381,7 +395,8 @@ class Order
                 foreach ($data as $sectionKey => $section) {
                     $data[$sectionKey]['extra'] = (object)$data[$sectionKey]['extra'];
                 }
-                \wc_update_order_item_meta($itemId, WCPA_ORDER_META_KEY, $data);
+                // Raw write (no WC_Data object): encoded here for the store's column (ORD-014).
+                \wc_update_order_item_meta($itemId, WCPA_ORDER_META_KEY, OrderMetaStorage::encode($data));
 
 
                 $this->update_order_item($itemId);
@@ -399,7 +414,8 @@ class Order
 
     public function getOrderMeta($itemId)
     {
-        $meta_data = \wc_get_order_item_meta($itemId, WCPA_ORDER_META_KEY);
+        // Raw read: characters stored as entities on a utf8/utf8mb3 column come back as typed (ORD-014).
+        $meta_data = OrderMetaStorage::decode(\wc_get_order_item_meta($itemId, WCPA_ORDER_META_KEY));
         if (is_array($meta_data) && count($meta_data)) {
             return $meta_data;
         }

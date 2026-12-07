@@ -144,6 +144,7 @@ class Autoloader {
             'Order'=>'includes/order/order.php',
             'MetaDisplay'=>'includes/meta-display.php',
             'OrderMetaLineItem'=>'includes/order/meta-line-item.php',
+            'OrderMetaStorage'=>'includes/order/order-meta-storage.php',
 
 		];
 

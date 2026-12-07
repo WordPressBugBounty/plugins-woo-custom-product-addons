@@ -26,8 +26,9 @@ class Designs
 
     public function save_theme_conf($data)
     {
-        $active  = $data['designs']['active'];
-        $designs = $data['designs']['designs'];
+        // Design values are printed inside a style element (confToCss); keep only what CSS variables need.
+        $active  = sanitizeActiveDesign($data['designs']['active']);
+        $designs = sanitizeDesigns($data['designs']['designs']);
 
 
 

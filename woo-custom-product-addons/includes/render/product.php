@@ -127,6 +127,9 @@ class Product
                                 }
 
 
+                                // Stored text keeps only the markup allowed for it, also in forms saved by older
+                                // versions. Once per prepared form, before any wcpa_form_field filter.
+                                cleanStoredFieldText($field);
                                 $this->process_cl($field, $prod);
                                 $this->processFields($field, $section->extra->form_id);
 

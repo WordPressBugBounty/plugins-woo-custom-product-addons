@@ -379,6 +379,19 @@ class BackendApi
         $form_id = $data['id'];
         $form    = new Form();
         $fields  = $form->get_fields($form_id);
+        // The editor prints labels, descriptions and options of the stored form; give it the same clean text
+        // as the product page (Render::processFields).
+        if (isset($fields['fields']) && (is_object($fields['fields']) || is_array($fields['fields']))) {
+            foreach ($fields['fields'] as $section) {
+                if (isset($section->fields) && is_array($section->fields)) {
+                    foreach ($section->fields as $row) {
+                        foreach ((array) $row as $field) {
+                            cleanStoredFieldText($field);
+                        }
+                    }
+                }
+            }
+        }
 
         return new WP_REST_Response($fields, 200);
     }
