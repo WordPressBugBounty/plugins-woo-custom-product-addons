@@ -399,7 +399,21 @@ class Front
         $wcpa_global_vars['i18n_view_cart'] = esc_attr__('View cart', 'woocommerce');
 
 
-        if ($isAdmin) {
+        /*
+         * The cart link and "is cart page" values come from WooCommerce's storefront: the
+         * woocommerce_add_to_cart_redirect and woocommerce_get_cart_url filters, which other plugins and themes
+         * hook to read the cart (CART-013). WooCommerce loads the cart only on storefront requests, but
+         * wp_enqueue_scripts also runs without one: the admin's legacy widget preview, the REST widget render
+         * and page builders' admin previews. Those requests get the admin values, so WCPA never runs these
+         * filters where WooCommerce itself has no cart. Until 3.1.13 it did, and a callback calling
+         * WC()->cart->get_cart_total() there stopped the page with a critical error (ticket 37566).
+         *
+         * | Request                                  | WC()->cart | cart_url          | is_cart   |
+         * | Storefront page (product, cart, shop...) | loaded     | filtered cart URL | is_cart() |
+         * | Admin screen (admin_enqueue_scripts)     | any        | null              | false     |
+         * | Widget preview / REST render, no cart    | null       | null              | false     |
+         */
+        if ($isAdmin || !self::has_wc_cart()) {
             $wcpa_global_vars['cart_url'] = null;
             $wcpa_global_vars['is_cart'] = false;
         } else {
@@ -449,6 +463,20 @@ class Front
     public function enqueue_scripts()
     {
         $this->registerFrontScripts();
+    }
+
+    /**
+     * Whether WooCommerce has loaded its cart for this request (CART-013).
+     *
+     * WooCommerce creates WC()->cart only on storefront requests (not admin, cron or REST, see
+     * WooCommerce::init() and wc_load_cart()). Code that runs WooCommerce's storefront filters or reads the
+     * cart on generic hooks such as wp_enqueue_scripts checks this first.
+     *
+     * @return bool
+     */
+    public static function has_wc_cart()
+    {
+        return function_exists('WC') && WC()->cart !== null;
     }
 
 

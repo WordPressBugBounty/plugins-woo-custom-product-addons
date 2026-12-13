@@ -5,7 +5,7 @@ Requires at least: 5.0
 Tested up to: 7.1
 Requires PHP: 7.2
 License: GPLv2 or later
-Stable tag: 3.1.13
+Stable tag: 3.1.14
 
 
 WooCommerce Product Addons Add custom fields to your WooCommerce product page. With an easy-to-use Custom Form Builder.
@@ -212,6 +212,8 @@ Yes, the Woocommerce custom fields allow file uploads,enabling customers to uplo
 To calculate the price with the Woocommerce product addons follow these simple steps in the [video](https://youtu.be/a1Ld-PbULNk?feature=shared) ( only available in pro version. get[WooCommerce custom product addons pro](https://acowebs.com/woo-custom-product-addons/) )
 
 == Changelog ==
+= 3.1.14 =
+* Fix - No critical error in widget and block previews when a theme or plugin reads the cart through WooCommerce's cart link filters
 = 3.1.13 =
 * Fix - The add-ons block on the admin order screen stays filled after an action on the order items box
 * Fix - Orders keep their add-on details when a shopper types an emoji or another 4-byte character on stores whose order tables use the older utf8 character set
